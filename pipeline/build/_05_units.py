@@ -139,7 +139,7 @@ def _adm0(conn: DuckDBPyConnection) -> None:
         SELECT t.unit_id, t.piece,
                coalesce('P ' || t.piece, 'A ' || a.code, 'N ' || t.entity,
                         'G ' || t.gaul_id) AS grp,
-               coalesce(t.entity, a.code, f.iso_3, g.ISO3_CODE) AS iso3,
+               coalesce(t.entity, a.code, f.iso3, g.ISO3_CODE) AS iso3,
                coalesce(f.adm0_name, n.name, e.name, g.GAUL0_NAME) AS name,
                {KM2.format("t.geometry")} AS km2,
                len(list_filter(t.change_ids, lambda x: x LIKE 'C%')) > 0 AS curated,
@@ -148,7 +148,7 @@ def _adm0(conn: DuckDBPyConnection) -> None:
         FROM tagged t
         LEFT JOIN un u ON u.objectid = t.un_objectid
         LEFT JOIN area_codes a USING (area_id)
-        LEFT JOIN (SELECT DISTINCT adm0_id, iso_3, adm0_name FROM '{fieldmaps}') f
+        LEFT JOIN (SELECT DISTINCT adm0_id, iso3, adm0_name FROM '{fieldmaps}') f
           ON f.adm0_id = t.piece
         LEFT JOIN ({names()}) n ON n.code = a.code
         LEFT JOIN (SELECT DISTINCT code, name FROM entities) e ON e.code = t.entity
@@ -338,7 +338,7 @@ def _island_errors(conn: DuckDBPyConnection) -> list[dict]:
             SELECT un_objectid, un_part FROM read_csv('{OVERRIDES}')
             WHERE un_part IS NOT NULL);
         CREATE TEMP TABLE fieldmaps_cells AS
-        SELECT iso_3 AS cell_code, adm0_name1 AS cell_name,
+        SELECT iso3 AS cell_code, adm0_name1 AS cell_name,
                unnest(ST_Dump(ST_MakeValid(geometry))).geom AS cell
         FROM '{data("01", "fieldmaps_voronoi")}';
         CREATE TEMP TABLE placed AS

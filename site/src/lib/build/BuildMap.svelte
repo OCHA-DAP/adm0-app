@@ -15,6 +15,8 @@
     bbox,
     overview,
     tilesBase,
+    folder,
+    layers,
     compare,
     stepChanges,
     parents,
@@ -35,6 +37,8 @@
     bbox: number[] | null;
     overview: number[] | null;
     tilesBase: string;
+    folder: string;
+    layers: string[];
     compare: string[] | null;
     stepChanges: string[];
     parents: number[];
@@ -59,15 +63,12 @@
   const LABEL_TEXT: ExpressionSpecification = ["case", ["has", "from"], ["format", ["get", "text"], {}, "\n", {}, ["concat", "from ", ["get", "from"]], { "text-font": ["literal", ["Noto Sans Regular"]], "font-scale": 0.85 }], ["get", "text"]];
   const NOTHING: ExpressionSpecification = ["literal", false];
   const SLOTS = ["a", "b"] as const;
+  const BUILD_OUTPUTS = ["build_un", "build_path_errors", "build_path_split", "build_land_areas", "build_adm0", "build_coast_un"];
   const STEP_OUTPUTS: Record<string, string> = $derived({
     gaul_l0: `${tilesBase}/${catalogPath("gaul_l0")}`,
     gaul_voronoi: `${tilesBase}/${catalogPath("gaul_voronoi")}`,
-    build_un: `${tilesBase}/build/build_un.pmtiles`,
-    build_path_errors: `${tilesBase}/build/build_path_errors.pmtiles`,
-    build_path_split: `${tilesBase}/build/build_path_split.pmtiles`,
-    build_land_areas: `${tilesBase}/build/build_land_areas.pmtiles`,
-    build_adm0: `${tilesBase}/build/build_adm0.pmtiles`,
-    build_coast_un: `${tilesBase}/build/build_coast_un.pmtiles`,
+    fieldmaps_polygons: `${tilesBase}/${catalogPath("fieldmaps_polygons")}`,
+    ...Object.fromEntries(BUILD_OUTPUTS.filter((id) => layers.includes(id)).map((id) => [id, `${tilesBase}/${folder}/${id}.pmtiles`])),
   });
   const COAST_PATCHES = ["build_new_islands", "build_dropped"] as const;
   const COAST_SLOTS = { a: "build_lost", b: "build_gained" } as const;
@@ -105,18 +106,23 @@
       m.addSource("satellite", SATELLITE);
       m.addLayer({ id: "satellite", type: "raster", source: "satellite", layout: { visibility: "none" } });
       for (const layer of OSM_BORDER_LAYERS) m.addLayer(layer);
-      m.addSource("build_units", { type: "vector", url: `pmtiles://${tilesBase}/build/build_units.pmtiles` });
-      for (const [id, url] of Object.entries(STEP_OUTPUTS)) m.addSource(id, { type: "vector", url: `pmtiles://${url}` });
-      const units = { source: "build_units", "source-layer": "build_units", filter: NOTHING } as const;
+      // A layer this build has no tiles for reads an empty source, so its map layers and filters still work.
+      const tiled = (id: string, url = STEP_OUTPUTS[id] ?? `${tilesBase}/${folder}/${id}.pmtiles`) => {
+        const has = !!STEP_OUTPUTS[id] || layers.includes(id);
+        if (!m.getSource(id)) m.addSource(id, has ? { type: "vector", url: `pmtiles://${url}` } : { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+        return has ? { source: id, "source-layer": id } : { source: id };
+      };
+      for (const id of Object.keys(STEP_OUTPUTS)) tiled(id);
+      const units = { ...tiled("build_units"), filter: NOTHING };
       m.addLayer({ id: "parents", type: "fill", source: "build_un", "source-layer": "build_un", filter: NOTHING, paint: { "fill-color": SLOT_COLORS.a, "fill-opacity": PARENT_OPACITY } });
       m.addLayer({ ...units, id: "step-changes", type: "fill", paint: { "fill-color": SLOT_COLORS.b } });
       m.addLayer({ ...units, id: "focus", type: "line", paint: { "line-color": SLOT_COLORS.b, "line-width": 3 } });
-      const land = { source: "build_land_areas", "source-layer": "build_land_areas", filter: NOTHING } as const;
+      const land = { ...tiled("build_land_areas"), filter: NOTHING };
       m.addLayer({ ...land, id: "land-changes", type: "fill", paint: { "fill-color": SLOT_COLORS.b } });
       m.addLayer({ ...land, id: "land-focus", type: "line", paint: { "line-color": SLOT_COLORS.b, "line-width": 3 } });
-      m.addSource("build_line_patches", { type: "vector", url: `pmtiles://${tilesBase}/build/build_line_patches.pmtiles` });
+      const linePatches = tiled("build_line_patches");
       for (const slot of SLOTS) {
-        m.addLayer({ id: `patch-${slot}`, type: "fill", source: "build_line_patches", "source-layer": "build_line_patches", filter: NOTHING, paint: { "fill-color": SLOT_COLORS[slot] } });
+        m.addLayer({ id: `patch-${slot}`, type: "fill", ...linePatches, filter: NOTHING, paint: { "fill-color": SLOT_COLORS[slot] } });
       }
       for (const id of Object.keys(STEP_OUTPUTS)) {
         m.addLayer({ id: `pick-${id}`, type: "fill", source: id, "source-layer": id, layout: { visibility: "none" }, paint: { "fill-opacity": 0 } });
@@ -124,25 +130,23 @@
       }
       // Stage 10 writes no island tiles when the automatic check finds nothing.
       if (hasCells) {
-        m.addSource("build_cell_islands", { type: "vector", url: `pmtiles://${tilesBase}/build/build_cell_islands.pmtiles` });
-        const islands = { source: "build_cell_islands", "source-layer": "build_cell_islands", filter: NOTHING } as const;
+        const islands = { ...tiled("build_cell_islands"), filter: NOTHING };
         m.addLayer({ ...islands, id: "cell-islands", type: "fill", paint: { "fill-color": SLOT_COLORS.b, "fill-opacity": CHANGE_OPACITY } });
         m.addLayer({ ...islands, id: "cell-focus", type: "line", paint: { "line-color": SLOT_COLORS.b, "line-width": 3 } });
       }
       if (hasCoast) {
         COAST_PATCHES.forEach((id, i) => {
-          m.addSource(id, { type: "vector", url: `pmtiles://${tilesBase}/build/${id}.pmtiles` });
+          const patch = tiled(id);
           const color = i === 0 ? SLOT_COLORS.b : SLOT_COLORS.a;
-          m.addLayer({ id: `${id}-fill`, type: "fill", source: id, "source-layer": id, filter: NOTHING, paint: { "fill-color": color, "fill-opacity": CHANGE_OPACITY } });
-          m.addLayer({ id: `${id}-focus`, type: "line", source: id, "source-layer": id, filter: NOTHING, paint: { "line-color": color, "line-width": 3 } });
+          m.addLayer({ id: `${id}-fill`, type: "fill", ...patch, filter: NOTHING, paint: { "fill-color": color, "fill-opacity": CHANGE_OPACITY } });
+          m.addLayer({ id: `${id}-focus`, type: "line", ...patch, filter: NOTHING, paint: { "line-color": color, "line-width": 3 } });
         });
         for (const slot of SLOTS) {
           const id = COAST_SLOTS[slot];
-          m.addSource(id, { type: "vector", url: `pmtiles://${tilesBase}/build/${id}.pmtiles` });
-          m.addLayer({ id: `${id}-fill`, type: "fill", source: id, "source-layer": id, filter: NOTHING, paint: { "fill-color": SLOT_COLORS[slot] } });
+          m.addLayer({ id: `${id}-fill`, type: "fill", ...tiled(id), filter: NOTHING, paint: { "fill-color": SLOT_COLORS[slot] } });
         }
       }
-      m.addSource("labels", { type: "geojson", data: `${tilesBase}/build/labels.geojson` });
+      m.addSource("labels", { type: "geojson", data: `${tilesBase}/${folder}/labels.geojson` });
       m.addLayer({ id: "unit-labels", type: "symbol", source: "labels", filter: NOTHING, layout: { "text-field": LABEL_TEXT, "text-font": ["Noto Sans Bold"], "text-size": 13, "text-padding": 24 }, paint: { "text-color": "#333333", "text-halo-color": "#FFFFFF", "text-halo-width": 2 } });
       loaded = true;
     });

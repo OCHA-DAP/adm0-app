@@ -10,5 +10,6 @@ conversion:
   paths:
     preserve:
       - "build/**"
+      - "build_wb/**"
 tabular:
   enabled: true

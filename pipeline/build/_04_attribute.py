@@ -20,12 +20,12 @@ def _pieces(conn: DuckDBPyConnection) -> None:
     splits = [c["id"] for c in changes() if c["type"] == "split"]
     conn.execute(f"""--sql
         CREATE TABLE fm AS
-        SELECT iso_3 AS code, adm0_id AS piece, ST_MakeValid(geometry) AS geom
+        SELECT iso3 AS code, adm0_id AS piece, ST_MakeValid(geometry) AS geom
         FROM '{data("01", "fieldmaps_voronoi")}'
-        WHERE iso_3 IN (
-            SELECT iso_3 FROM '{data("01", "fieldmaps_voronoi")}'
+        WHERE iso3 IN (
+            SELECT iso3 FROM '{data("01", "fieldmaps_voronoi")}'
             GROUP BY 1 HAVING count(DISTINCT adm0_id) > 1)
-          AND iso_3 NOT IN (
+          AND iso3 NOT IN (
             SELECT un FROM read_csv('{decisions}') WHERE action = 'whole');
         CREATE TABLE pts AS
         SELECT un_objectid, un_part, face, un_iso3,

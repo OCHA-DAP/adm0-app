@@ -6,7 +6,8 @@ from typing import TYPE_CHECKING
 
 from pipeline.config import prepare_dir
 
-from .common import STEPS, connect, curated_dir, finish, stage_dir
+from ._10_tiles import LAYERS
+from .common import BASE, STEPS, connect, curated_dir, finish, stage_dir
 
 if TYPE_CHECKING:
     from duckdb import DuckDBPyConnection
@@ -14,7 +15,16 @@ if TYPE_CHECKING:
 REF = prepare_dir / "ref.parquet"
 DESCRIPTIONS = curated_dir / "descriptions.json"
 PATH = curated_dir / "path.json"
+PAGE = curated_dir / "page.json"
 LABELS = stage_dir("05") / "labels.geojson"
+# The stages whose change lists the page shows.
+LIST_STAGES = ("05", "08") if BASE == "un" else ("06", "08")
+# How the page describes a flag it lists but does not apply.
+FLAGGED = (
+    {"method": "for information, not applied", "source": "World Bank"}
+    if BASE == "wb"
+    else None
+)
 ISLANDS = stage_dir("08") / "new_islands.parquet"
 # M49 has no row for Taiwan, which OSM border tiles name as TWN.
 EXTRA_NAMES = {"TWN": "Taiwan Province of China"}
@@ -38,25 +48,23 @@ def _generated(c: dict) -> dict:
     v = (c.get("values") or [{}])[0]
     if c["type"] == "line_update":
         x, y = c["codes"]
+        adopted = {"method": "UN line adopted", "source": "UN Geodata 2025"}
         return {
-            "title": f"{x} and {y} line",
-            "method": "UN line adopted",
-            "source": "UN Geodata 2025",
+            "title": f"{x} and {y} {'border' if FLAGGED else 'line'}",
+            **(FLAGGED or adopted),
         }
     if c["type"] == "un_error":
         un, cell = v["un_name"], v["gaul_name"]
         return {
-            "title": f"{un} parts that likely belong to {cell}",
-            "text": f"These parts likely belong to {cell}.",
-            "method": "not applied",
-            "source": "UN Geodata",
+            "title": f"{un} land other datasets assign to {cell}",
+            **(FLAGGED or {"method": "not applied", "source": "UN Geodata"}),
         }
     if c["type"] == "coast":
         return {
             "title": f"{v['un_name']} coastline",
             "text": _coast_text(c),
-            "method": "OSM land clipped to the extended units",
-            "source": "OpenStreetMap land polygons",
+            "method": "S2Coast land clipped to the extended units",
+            "source": "S2Coast-2023 Sentinel-2 coastline",
         }
     if c["type"] == "land_area":
         return {
@@ -68,7 +76,7 @@ def _generated(c: dict) -> dict:
         return {
             "title": f"{v['un_name']}, a new entity",
             "method": "Voronoi cell",
-            "source": "OpenStreetMap land polygons",
+            "source": "S2Coast-2023 Sentinel-2 coastline",
         }
     return {}
 
@@ -107,7 +115,8 @@ def _described(records: list[dict]) -> list[dict]:
 
 def _labels(conn: DuckDBPyConnection, changes: list[dict]) -> dict:
     """Add a label on the largest part of each new island to stage 05's labels."""
-    labels = json.loads(LABELS.read_text())
+    empty = {"type": "FeatureCollection", "features": []}
+    labels = json.loads(LABELS.read_text()) if BASE == "un" else empty
     names = {
         c["id"]: c["values"][0]["gaul_name"]
         for c in changes
@@ -144,7 +153,7 @@ def main() -> None:
     """Write the described change list, the page's steps and the tables it loads."""
     folder = stage_dir("11")
     conn = connect()
-    lists = [stage_dir(s) / "changes.json" for s in ("05", "08")]
+    lists = [stage_dir(s) / "changes.json" for s in LIST_STAGES]
     merged = _described([c for path in lists for c in json.loads(path.read_text())])
     out = folder / "changes.json"
     out.write_text(json.dumps(merged, ensure_ascii=False))
@@ -158,10 +167,16 @@ def main() -> None:
     ).fetchall()
     names = dict(rows) | EXTRA_NAMES
     (folder / "names.json").write_text(json.dumps(names, ensure_ascii=False))
-    tables = [stage_dir("05") / "crosswalk.csv", curated_dir / "stages.json"]
+    crosswalk = [stage_dir("05") / "crosswalk.csv"] if BASE == "un" else []
+    tables = [*crosswalk, curated_dir / "stages.json"]
     for path in tables:
         copy2(path, folder)
     labels = _labels(conn, merged)
     (folder / "labels.geojson").write_text(json.dumps(labels, ensure_ascii=False))
     (folder / "path.json").write_text(json.dumps(_steps(), ensure_ascii=False))
-    finish(conn, "11", [*tables, *lists, LABELS, ISLANDS, PATH, DESCRIPTIONS, REF])
+    tiled = [n for n in LAYERS if (stage_dir("10") / f"{n}.pmtiles").exists()]
+    page = json.loads(PAGE.read_text()) | {"layers": tiled}
+    (folder / "page.json").write_text(json.dumps(page, ensure_ascii=False))
+    labels_in = [LABELS] if BASE == "un" else []
+    inputs = [*tables, *lists, *labels_in, ISLANDS, PATH, PAGE, DESCRIPTIONS, REF]
+    finish(conn, "11", inputs)

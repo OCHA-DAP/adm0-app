@@ -227,22 +227,6 @@
    }
   ]
  },
- "C09": {
-  "title": "Ashmore and Cartier Islands",
-  "method": "island attribution",
-  "source": "UN Geodata and GAUL polygons",
-  "text": "Ashmore and Cartier Islands are an Australian external territory in the Timor Sea, where a 1974 agreement lets traditional Indonesian fishers work.",
-  "sources": [
-   {
-    "title": "Ashmore and Cartier Islands Acceptance Act 1933",
-    "url": "https://www.legislation.gov.au/C1933A00060/latest"
-   },
-   {
-    "title": "Australia-Indonesia memorandum of understanding on traditional fishermen (1974), FAOLEX",
-    "url": "https://faolex.fao.org/docs/pdf/bi-1631.pdf"
-   }
-  ]
- },
  "C10": {
   "title": "Clipperton Island",
   "method": "island attribution",
@@ -917,6 +901,22 @@
    {
     "title": "Prince Edward Islands Act 43 of 1948",
     "url": "https://www.gov.za/documents/prince-edward-islands-act-7-oct-1948-0000"
+   }
+  ]
+ },
+ "S-AUS_2": {
+  "title": "Ashmore and Cartier Islands",
+  "method": "island group split",
+  "source": "UN Geodata polygons",
+  "text": "Ashmore and Cartier Islands are an Australian external territory in the Timor Sea, where a 1974 agreement lets traditional Indonesian fishers work.",
+  "sources": [
+   {
+    "title": "Ashmore and Cartier Islands Acceptance Act 1933",
+    "url": "https://www.legislation.gov.au/C1933A00060/latest"
+   },
+   {
+    "title": "Australia-Indonesia memorandum of understanding on traditional fishermen (1974), FAOLEX",
+    "url": "https://faolex.fao.org/docs/pdf/bi-1631.pdf"
    }
   ]
  },

@@ -181,7 +181,7 @@ def _checks(conn: DuckDBPyConnection, un: str, adm0: str) -> dict:
                 FROM '{data("01", "fieldmaps_voronoi")}'
                 WHERE adm0_id NOT IN (SELECT piece FROM '{parts}'
                                       WHERE piece IS NOT NULL)
-                  AND iso_3 IN (SELECT split_part(piece, '_', 1) FROM '{parts}')"""),
+                  AND iso3 IN (SELECT split_part(piece, '_', 1) FROM '{parts}')"""),
             True,
         ),
         "units_invalid": (

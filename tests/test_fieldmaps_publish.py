@@ -1,12 +1,13 @@
 """Integration tests for the vendored portolan wrapper on a scratch catalog."""
 
 import json
+from shutil import copy2
 from typing import TYPE_CHECKING
 
 import pytest
 
 from pipeline import fieldmaps_publish
-from pipeline.catalog import HOST
+from pipeline.catalog import CATALOG, HOST
 from pipeline.config import open_db, write_parquet
 from pipeline.tiles import tile
 
@@ -27,6 +28,7 @@ def catalog(tmp_path_factory: pytest.TempPathFactory) -> Path:
     tiles = root.parent / "zone.pmtiles"
     tile(src, tiles, "zone")
     fieldmaps_publish.run(root, "init", "--auto", "--license", "ODbL-1.0")
+    copy2(CATALOG / ".portolan" / "config.yaml", root / ".portolan" / "config.yaml")
     for i in range(COLLECTIONS):
         collection = root / f"p{i}"
         collection.mkdir()

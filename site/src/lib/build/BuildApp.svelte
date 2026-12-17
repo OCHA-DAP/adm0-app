@@ -25,6 +25,14 @@
     un_km2?: number;
     islands?: number;
   }
+  interface Page {
+    title: string;
+    intro: string;
+    from: string;
+    to: string;
+    fixed: string;
+    layers: string[];
+  }
   interface Step {
     id: string;
     title: string;
@@ -39,7 +47,9 @@
   const km2Format = new Intl.NumberFormat("en", { maximumFractionDigits: 1 });
   const km2 = { format: (v: number) => (v > 0 && v < MIN_KM2 ? "<0.1" : km2Format.format(v)) };
 
+  let { folder = "build" }: { folder?: "build" | "build_wb" } = $props();
   let tilesBase = $state<string | null>(null);
+  let page = $state.raw<Page | null>(null);
   let steps = $state.raw<Step[]>([]);
   let changes = $state.raw<Change[]>([]);
   let names = $state.raw<Record<string, string>>({});
@@ -93,9 +103,10 @@
 
   $effect(() => {
     if (!tilesBase) return;
-    const load = (name: string) => fetch(`${tilesBase}/build/${name}.json`).then((r) => (r.ok ? r.json() : Promise.reject(r.status)));
-    Promise.all([load("path"), load("changes")])
-      .then(([p, c]) => {
+    const load = (name: string) => fetch(`${tilesBase}/${folder}/${name}.json`).then((r) => (r.ok ? r.json() : Promise.reject(r.status)));
+    Promise.all([load("page"), load("path"), load("changes")])
+      .then(([g, p, c]) => {
+        page = g;
         steps = p;
         changes = c;
       })
@@ -133,11 +144,11 @@
 {:else}
   <div class="app">
     <header class="bar">
-      <div class="heading"><span class="title">Building ADM0 on UN Geodata 2025</span><PageSwitch current="build" /></div>
+      <div class="heading"><span class="title">{page?.title ?? ""}</span><PageSwitch current={folder} /></div>
     </header>
     <div class="body">
       <aside>
-        <p class="intro">The build starts from the lines and coastlines of UN Geodata 2025 (260 entities). The steps below split out disputed and dependent areas and island groups.</p>
+        {#if page}<p class="intro">{page.intro}</p>{/if}
         {#if failed}
           <p>The change list could not be loaded.</p>
         {/if}
@@ -157,7 +168,7 @@
                       {:else if i === 0 && s.id === "split"}
                         <li class="own-head"><span class="own one indent"><span>Output</span></span><span class="km2">Area</span></li>
                       {:else if i === 0 && c.type !== "line_update" && !isCoast(c)}
-                        <li class="own-head"><span class="own"><span>UN Geodata</span><span>{s.types.includes("un_error") ? "Corrected" : "GAUL"}</span></span><span class="km2">Area</span></li>
+                        <li class="own-head"><span class="own"><span>{page?.from}</span><span>{s.types.includes("un_error") ? page?.fixed : page?.to}</span></span><span class="km2">Area</span></li>
                       {/if}
                       {#if s.id === "split" && (i === 0 || parentOf(listedChanges(s)[i - 1]) !== parentOf(c))}
                         <li class="group-head">{@render entities(sides(c).before)}</li>
@@ -200,7 +211,7 @@
           </section>
         {/each}
         <section class="downloads">
-          <a class="download" href={`${tilesBase}/build/build_adm0.parquet`} download>Download final boundaries</a>
+          <a class="download" href={`${tilesBase}/${folder}/build_adm0.parquet`} download>Download final boundaries</a>
           <p class="format">GeoParquet, with all the steps above applied.</p>
         </section>
       </aside>
@@ -219,7 +230,7 @@
           {/if}
         </div>
         {#if changes.length}
-          <BuildMap change={change?.id ?? null} bbox={change?.largest_patch_bbox ?? change?.bbox ?? null} overview={change?.largest_patch_bbox ? change.bbox : null} {tilesBase} compare={step?.compare ?? null} stepChanges={unitChanges} parents={[...new Set(change?.values?.flatMap((v) => v.un_objectid ?? []) ?? [])]} labels={step?.labels ? stepChanges(step).map((c) => c.id) : []} cells={step ? stepChanges(step).filter((c) => c.type === "cell_island" || (c.review && !isCoast(c))).map((c) => c.id) : []} legend={step?.legend ?? []} {border} sweep={compare.sweep} {still} satellite={compare.basemap === "satellite"} hasCells={changes.some((c) => c.review && !isCoast(c))} hasCoast={changes.some(isCoast)} {coastPatches} {names} onpick={(hits: Hit[]) => (compare.hits = hits)} />
+          <BuildMap change={change?.id ?? null} bbox={change?.largest_patch_bbox ?? change?.bbox ?? null} overview={change?.largest_patch_bbox ? change.bbox : null} {tilesBase} {folder} layers={page?.layers ?? []} compare={step?.compare ?? null} stepChanges={unitChanges} parents={[...new Set(change?.values?.flatMap((v) => v.un_objectid ?? []) ?? [])]} labels={step?.labels ? stepChanges(step).map((c) => c.id) : []} cells={step ? stepChanges(step).filter((c) => c.type === "cell_island" || (c.review && !isCoast(c))).map((c) => c.id) : []} legend={step?.legend ?? []} {border} sweep={compare.sweep} {still} satellite={compare.basemap === "satellite"} hasCells={changes.some((c) => c.review && !isCoast(c))} hasCoast={changes.some(isCoast)} {coastPatches} {names} onpick={(hits: Hit[]) => (compare.hits = hits)} />
         {/if}
         <HitsPanel {compare} inset={0} />
       </div>

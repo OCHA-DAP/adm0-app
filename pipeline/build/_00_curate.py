@@ -46,9 +46,9 @@ def main() -> None:
                ST_Multi(ST_MakePolygon(c.geometry)) AS geometry
         FROM areas a JOIN '{curated_dir / "cut_lines.parquet"}' c USING (area_id)
         UNION ALL
-        SELECT a.change_id, 'fieldmaps_polygons', 'iso_3 ' || a.code,
+        SELECT a.change_id, 'fieldmaps_polygons', 'iso3 ' || a.code,
                ST_Multi(f.geometry)
-        FROM areas a JOIN '{FIELDMAPS}' f ON upper(f.iso_3) = a.code
+        FROM areas a JOIN '{FIELDMAPS}' f ON upper(f.iso3) = a.code
         WHERE a.area_id IS NULL""",
         curated_dir / "land_areas.parquet",
     )
