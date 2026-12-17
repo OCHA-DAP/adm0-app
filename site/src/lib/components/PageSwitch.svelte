@@ -1,11 +1,12 @@
 <script lang="ts">
-  import { base, buildBase } from "$lib/utils/paths";
+  import { base, buildBase, buildWbBase } from "$lib/utils/paths";
 
   const PAGES = [
     { id: "explorer", label: "Explorer", href: base },
-    { id: "build", label: "Build", href: buildBase },
+    { id: "build", label: "FAO", href: buildBase },
+    { id: "build_wb", label: "World Bank", href: buildWbBase },
   ];
-  let { current }: { current: "explorer" | "build" } = $props();
+  let { current }: { current: "explorer" | "build" | "build_wb" } = $props();
 </script>
 
 <nav class="pages" aria-label="Pages">

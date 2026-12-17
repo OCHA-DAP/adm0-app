@@ -51,6 +51,8 @@ UNGEODATA_LINE_TYPE = {
 }
 # GDAL's row id, service bookkeeping and geometry (renamed), from the GeoJSON.
 UNGEODATA_DROP = "'OGC_FID', 'globalid', 'SHAPE__Length', 'SHAPE__Area', 'geom'"
+# S2Coast land is dissolved in blocks of this many degrees.
+S2COAST_BLOCK = 10
 OVERTURE_DROP = "'sources', 'perspectives', 'bbox', 'division_ids'"
 LSIB_LINE_TYPE = """CASE WHEN label LIKE '%Line of Control%' THEN 'separation'
     WHEN status = 'Special Line' THEN 'special'
@@ -67,32 +69,23 @@ def _strip_stars(s: str) -> str:
 
 
 def gaul(conn: DuckDBPyConnection) -> None:
-    """Dissolve GAUL 2025 L1 to one L0 entity per attribute set, and derive lines."""
-    path = download_dir / "gaul/gaul_2025_l1.shp"
-    conn.execute(f"CREATE TABLE gaul_l1 AS SELECT * FROM ST_Read('{path}')")
-    attrs = "GAUL0_CODE, ISO3_CODE, MAP_CODE, GAUL0_NAME, CONTINENT"
-    for code, names in conn.execute(f"""--sql
-        SELECT GAUL0_CODE, list(DISTINCT GAUL0_NAME) FROM gaul_l1
-        GROUP BY GAUL0_CODE HAVING count(DISTINCT ({attrs})) > 1
-    """).fetchall():
-        logger.warning("GAUL0_CODE %d splits into %s", code, names)
-    # gaul_id stays the L0 code unless that code carries several attribute sets.
+    """Copy GAUL 2025 L0, one entity per code, and derive its lines."""
+    path = next((download_dir / "gaul").glob("*.shp"))
+    conn.execute(f"CREATE TABLE gaul_shp AS SELECT * FROM ST_Read('{path}')")
+    repeated = conn.execute("""--sql
+        SELECT list(GAUL0_CODE) FROM (
+            SELECT GAUL0_CODE FROM gaul_shp GROUP BY ALL HAVING count(*) > 1)
+    """).fetchall()[0][0]
+    if repeated:
+        msg = f"GAUL0_CODE repeats: {repeated}"
+        raise ValueError(msg)
     _copy(
         conn,
-        f"""--sql
-        SELECT CASE WHEN count(*) OVER (PARTITION BY GAUL0_CODE) = 1
-                    THEN GAUL0_CODE::VARCHAR
-                    ELSE GAUL0_CODE || '-' || ISO3_CODE || '-' || row_number()
-                         OVER (PARTITION BY GAUL0_CODE ORDER BY GAUL0_NAME)
-               END AS gaul_id,
-               * EXCLUDE geometry, geometry
-        FROM (
-            SELECT {attrs},
-                   ST_Multi(ST_CollectionExtract(
-                       ST_MakeValid(ST_Union_Agg(geom)), 3)) AS geometry
-            FROM gaul_l1 GROUP BY ALL
-        )
-        ORDER BY GAUL0_CODE, gaul_id
+        """--sql
+        SELECT GAUL0_CODE::INTEGER::VARCHAR AS gaul_id,
+               GAUL0_CODE::INTEGER AS GAUL0_CODE, ISO3_CODE, MAP_CODE, GAUL0_NAME,
+               ST_Multi(ST_CollectionExtract(ST_MakeValid(geom), 3)) AS geometry
+        FROM gaul_shp ORDER BY GAUL0_CODE
         """,
         "gaul_l0",
     )
@@ -234,6 +227,57 @@ def osm(conn: DuckDBPyConnection) -> None:
         """SELECT row_number() OVER () AS fid, geom AS geometry FROM (
             SELECT geom FROM osm_shp UNION ALL SELECT geom FROM reefs)""",
         "osm_land",
+    )
+
+
+def _landmasses(pairs: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """Return ``(id, group)`` for each piece in ``pairs``, grouped by touching."""
+    parent: dict[int, int] = {}
+
+    def find(x: int) -> int:
+        parent.setdefault(x, x)
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for a, b in pairs:
+        parent[find(a)] = find(b)
+    return [(x, find(x)) for x in parent]
+
+
+def s2coast(conn: DuckDBPyConnection) -> None:
+    """Copy S2Coast land with the pieces its 10° blocks split merged per landmass."""
+    path = download_dir / "s2coast/land.parquet"
+    conn.execute(f"""--sql
+        CREATE TABLE s2_land AS
+        SELECT row_number() OVER () AS id, geom, ST_XMin(geom) AS x0,
+               ST_XMax(geom) AS x1, ST_YMin(geom) AS y0, ST_YMax(geom) AS y1
+        FROM read_parquet('{path}');
+        CREATE TABLE s2_edge AS FROM s2_land
+        WHERE x0 % {S2COAST_BLOCK} = 0 OR x1 % {S2COAST_BLOCK} = 0
+           OR y0 % {S2COAST_BLOCK} = 0 OR y1 % {S2COAST_BLOCK} = 0
+           OR floor(x0 / {S2COAST_BLOCK}) < ceil(x1 / {S2COAST_BLOCK}) - 1
+           OR floor(y0 / {S2COAST_BLOCK}) < ceil(y1 / {S2COAST_BLOCK}) - 1
+    """)
+    pairs = conn.execute("""--sql
+        SELECT a.id, b.id FROM s2_edge a JOIN s2_edge b
+          ON a.id < b.id AND a.x0 <= b.x1 AND b.x0 <= a.x1
+         AND a.y0 <= b.y1 AND b.y0 <= a.y1
+        WHERE ST_Intersects(a.geom, b.geom)
+    """).fetchall()
+    conn.execute("CREATE TABLE s2_group (id BIGINT, grp BIGINT)")
+    conn.executemany("INSERT INTO s2_group VALUES (?, ?)", _landmasses(pairs))
+    _copy(
+        conn,
+        """--sql
+        SELECT row_number() OVER (ORDER BY id) AS fid, geom AS geometry FROM (
+            SELECT id, geom FROM s2_land ANTI JOIN s2_group USING (id)
+            UNION ALL
+            SELECT min(id), ST_CoverageUnion_Agg(geom)
+            FROM s2_land JOIN s2_group USING (id) GROUP BY grp)
+        """,
+        "s2coast_land",
     )
 
 
@@ -403,6 +447,7 @@ SOURCES: tuple[tuple[Callable, Path, tuple[str, ...]], ...] = (
     (lsib, download_dir / "lsib", ("lsib_lines",)),
     (wp, download_dir / "wp", ("wp_polygons",)),
     (osm, download_dir / "osm", ("osm_land",)),
+    (s2coast, download_dir / "s2coast", ("s2coast_land",)),
     (ungeodata, download_dir / "ungeodata", ("ungeodata_polygons", "ungeodata_lines")),
     (fieldmaps, download_dir / "fieldmaps", ("fieldmaps_polygons", "fieldmaps_lines")),
     (overture, download_dir / "overture", ("overture_polygons", "overture_lines")),

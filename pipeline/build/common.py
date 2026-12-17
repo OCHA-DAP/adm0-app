@@ -4,6 +4,7 @@ import json
 from datetime import UTC, datetime
 from importlib.metadata import version
 from logging import getLogger
+from os import getenv
 from subprocess import check_output
 from typing import TYPE_CHECKING
 
@@ -16,26 +17,43 @@ if TYPE_CHECKING:
 
 logger = getLogger(__name__)
 
-curated_dir = input_dir / "build"
-build_dir = root / "outputs/build"
+# "un" builds on UN Geodata for FAO, "wb" on the World Bank's own ADM0.
+BASE = getenv("BUILD_BASE", "un")
+FOLDER = {"un": "build", "wb": "build_wb"}[BASE]
+curated_dir = input_dir / FOLDER
+build_dir = root / "outputs" / FOLDER
 manifest_path = build_dir / "manifest.json"
-KM2 = "ST_Area_Spheroid({}) / 1e6"
+KM2 = "ST_Area(ST_Transform({}, 'OGC:CRS84', 'EPSG:6933')) / 1e6"
 # Small pieces let overlaps use the spatial index on very large entities.
 BIT_VERTICES = 128
 STAGES = {
-    "00": "curate",
-    "01": "source",
-    "02": "split",
-    "03": "cut",
-    "04": "attribute",
-    "05": "units",
-    "06": "export",
-    "07": "extend",
-    "08": "coast",
-    "09": "names",
-    "10": "tiles",
-    "11": "page",
-}
+    "un": {
+        "00": "curate",
+        "01": "source",
+        "02": "split",
+        "03": "cut",
+        "04": "attribute",
+        "05": "units",
+        "06": "export",
+        "07": "extend",
+        "08": "coast",
+        "09": "names",
+        "10": "tiles",
+        "11": "page",
+    },
+    "wb": {
+        "01": "source",
+        "05": "units",
+        "06": "flags",
+        "07": "extend",
+        "08": "coast",
+        "09": "names",
+        "10": "tiles",
+        "11": "page",
+    },
+}[BASE]
+# Stages the World Bank base runs from its own modules in ``wb/``.
+WB_OWN = ("01", "05", "06", "09")
 
 
 def stage_dir(stage: str) -> Path:
@@ -53,7 +71,7 @@ def data(stage: str, name: str) -> str:
 def names() -> str:
     """Return a query naming each entity code by FieldMaps' name."""
     fieldmaps = data("01", "fieldmaps_voronoi")
-    return f"SELECT DISTINCT iso_3 AS code, adm0_name1 AS name FROM '{fieldmaps}'"
+    return f"SELECT DISTINCT iso3 AS code, adm0_name1 AS name FROM '{fieldmaps}'"
 
 
 def connect() -> DuckDBPyConnection:
@@ -70,15 +88,22 @@ def changes() -> list[dict]:
 
 # The change types each page step applies, in page order.
 STEPS = {
-    "lines": ["line_update"],
-    "errors": ["un_error", "restore", "india_china"],
-    "split": ["split", "merge", "group_split"],
-    "coast": ["coast"],
-    "islands": ["new_island"],
-    "land": ["land_area"],
-}
+    "un": {
+        "lines": ["line_update"],
+        "errors": ["un_error", "restore", "india_china"],
+        "split": ["split", "merge", "group_split"],
+        "coast": ["coast"],
+        "islands": ["new_island"],
+        "land": ["land_area"],
+    },
+    "wb": {
+        "coast": ["coast"],
+        "islands": ["new_island"],
+        "flags": ["un_error"],
+    },
+}[BASE]
 # The change types whose records show the output row they become.
-OWN_ROWS = ["restore", "india_china", *STEPS["split"]]
+OWN_ROWS = ["restore", "india_china", "split", "merge", "group_split"]
 
 
 def stages() -> list[dict]:

@@ -23,7 +23,7 @@ def _page() -> None:
 
 def main() -> None:
     """Rerun ``_page`` on every change to the curated files, change lists or code."""
-    lists = [stage_dir(s) / "changes.json" for s in ("05", "08")]
+    lists = [stage_dir(s) / "changes.json" for s in _11_page.LIST_STAGES]
     run_process(curated_dir, *lists, Path(_11_page.__file__), target=_page)
 
 

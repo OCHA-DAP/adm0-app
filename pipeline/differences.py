@@ -32,7 +32,7 @@ logger = getLogger(__name__)
 REACH = 5
 
 VERTICES = 256
-KM2 = "ST_Area_Spheroid({}) / 1e6"
+KM2 = "ST_Area(ST_Transform({}, 'OGC:CRS84', 'EPSG:6933')) / 1e6"
 VORONOI = {lyr["source"]: lyr["id"] for lyr in layers() if lyr["kind"] == "voronoi"}
 LINES = [lyr["id"] for lyr in layers() if lyr["kind"] == "line"]
 POLYGONS = {lyr["source"]: lyr["id"] for lyr in layers() if lyr["kind"] == "polygon"}
@@ -160,8 +160,8 @@ def _polygons(conn: DuckDBPyConnection) -> None:
     _step(
         conn,
         "polygon areas",
-        """CREATE OR REPLACE TABLE polygon_areas AS
-        SELECT source, code, name, sum(ST_Area_Spheroid(geom)) AS m2
+        f"""CREATE OR REPLACE TABLE polygon_areas AS
+        SELECT source, code, name, sum({KM2.format("geom")}) * 1e6 AS m2
         FROM polygon_parts GROUP BY ALL""",
     )
 

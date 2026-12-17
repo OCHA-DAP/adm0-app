@@ -1,4 +1,4 @@
-"""Clip OSM land to the extended units, and list what the new coastline changes."""
+"""Clip S2Coast land to the extended units, and list what the new coastline changes."""
 
 import json
 from logging import getLogger
@@ -11,6 +11,7 @@ from pipeline.differences import SLICES, _chunks, _parallel, _step
 
 from . import _06_export as export
 from .common import (
+    BASE,
     KM2,
     changes,
     connect,
@@ -37,8 +38,11 @@ GRID = 1e-9
 # UN Geodata's status for its disputed areas, given to entities the overrides add.
 DISPUTED = (99, "Undetermined")
 TOLERANCE_KM2 = 0.01
+SLIVER_DEG2 = 1e-12
 TOLERANCE_DEG2 = 1e-6
 OVERLAP_SHARE = 1e-5
+# The units column that holds the base's own key; units without it are added.
+KEY = {"un": "un_objectid", "wb": "wb_id"}[BASE]
 
 
 def _out(name: str) -> Path:
@@ -60,12 +64,12 @@ def _clipped(path: str, columns: str) -> str:
 
 
 def _load(conn: DuckDBPyConnection) -> None:
-    """Chunk OSM land, the units' parts, the units' cells and FieldMaps' cells."""
+    """Chunk land, the units' parts, the units' cells and FieldMaps' cells."""
     _step(
         conn,
         "land",
         f"""CREATE TABLE land AS SELECT fid, geom, {KM2.format("geom")} AS km2
-        FROM ({_clipped(data("01", "osm_land"), "fid")}) WHERE NOT ST_IsEmpty(geom)""",
+        FROM ({_clipped(data("01", "land"), "fid")}) WHERE NOT ST_IsEmpty(geom)""",
     )
     _chunks(conn, "land chunks", "chunks", "SELECT fid, geom FROM land")
     conn.execute("""--sql
@@ -93,13 +97,26 @@ def _load(conn: DuckDBPyConnection) -> None:
         "fm_cells",
         _clipped(
             data("01", "fieldmaps_voronoi"),
-            "iso_3 AS fm_code, adm0_name1 AS fm_name",
+            "iso3 AS fm_code, adm0_name1 AS fm_name",
         ),
     )
 
 
+def _unit_codes() -> str:
+    """Return a query giving each unit the code FieldMaps' cells are compared with."""
+    units = data("05", "units")
+    if BASE == "wb":
+        return f"""--sql
+            SELECT unit_id, upper(coalesce(iso3, entity, wb_id)) AS code
+            FROM '{units}'"""
+    return f"""--sql
+        SELECT u.unit_id, upper(coalesce(u.iso3, u.entity, n.iso3cd)) AS code
+        FROM '{units}' u
+        LEFT JOIN '{data("01", "un_polygons")}' n ON n.objectid = u.un_owner"""
+
+
 def _place(conn: DuckDBPyConnection) -> None:
-    """Give each OSM polygon to units: whole by its UN land, or clipped by cells."""
+    """Give each land polygon to units: whole by its UN land, or clipped by cells."""
     _step(
         conn,
         "touch",
@@ -123,13 +140,30 @@ def _place(conn: DuckDBPyConnection) -> None:
         CREATE TABLE todo AS
         SELECT k.* FROM chunks k JOIN fclass f USING (fid) WHERE f.n >= 2;
         CREATE TABLE decisions AS
-        SELECT upper(un) AS un, upper(fieldmaps) AS fm FROM read_csv('{DECISIONS}')
-        WHERE action = 'remove';
-        CREATE TABLE unit_codes AS
-        SELECT u.unit_id, upper(coalesce(u.iso3, u.entity, n.iso3cd)) AS code
-        FROM '{data("05", "units")}' u
-        LEFT JOIN '{data("01", "un_polygons")}' n ON n.objectid = u.un_owner;
+        SELECT upper({BASE}) AS un, upper(fieldmaps) AS fm
+        FROM read_csv('{DECISIONS}', all_varchar = true) WHERE action = 'remove';
+        CREATE TABLE unit_codes AS {_unit_codes()};
     """)
+    # A FieldMaps code with no unit becomes a new entity only where no unit holds land.
+    _step(
+        conn,
+        "held cells",
+        f"""CREATE TABLE fm_held AS
+        WITH free AS (
+            SELECT upper(fm_code) AS fm_code, geom FROM fm_cells
+            WHERE upper(fm_code) NOT IN (SELECT code FROM unit_codes)),
+        parts AS (
+            SELECT unit_id, unnest(ST_Dump(geom)).geom AS geom
+            FROM ({_clipped(data("05", "units"), "unit_id")})),
+        near AS (
+            SELECT unit_id, geom, (ST_MaximumInscribedCircle(geom)).center AS pt
+            FROM parts p
+            WHERE EXISTS (SELECT 1 FROM free f WHERE ST_Intersects(p.geom, f.geom))),
+        held AS (
+            SELECT f.fm_code, n.unit_id, sum({KM2.format("n.geom")}) AS km2
+            FROM near n JOIN free f ON ST_Intersects(n.pt, f.geom) GROUP BY ALL)
+        SELECT fm_code, arg_max(unit_id, km2) AS unit_id FROM held GROUP BY fm_code""",
+    )
     _step(
         conn,
         "fieldmaps pieces",
@@ -181,9 +215,9 @@ def _place(conn: DuckDBPyConnection) -> None:
         JOIN unit_codes u ON u.code = m.fm_code JOIN bits b USING (unit_id)
         GROUP BY m.fid;
         CREATE TABLE new_owner AS
-        SELECT w.fid, coalesce(t.unit_id, m.fm_code, w.unit_id) AS unit_id
+        SELECT w.fid, coalesce(t.unit_id, h.unit_id, m.fm_code, w.unit_id) AS unit_id
         FROM cell_owner w LEFT JOIN fm_moves m USING (fid)
-        LEFT JOIN fm_target t USING (fid);
+        LEFT JOIN fm_target t USING (fid) LEFT JOIN fm_held h USING (fm_code);
         CREATE TABLE override_rows AS {overrides};
         CREATE TABLE overrides AS
         SELECT l.fid, o.unit_id, o.change_id
@@ -229,7 +263,7 @@ def _place(conn: DuckDBPyConnection) -> None:
 
 
 def _coast_units(conn: DuckDBPyConnection) -> None:
-    """Write ``coast_units``: each unit's keys on its OSM land."""
+    """Write ``coast_units``: each unit's keys on its land."""
     conn.execute(f"""--sql
         CREATE TABLE unit_land AS
         SELECT unit_id, geom, hash(unit_id) % {SLICES} AS slice
@@ -238,7 +272,7 @@ def _coast_units(conn: DuckDBPyConnection) -> None:
               UNION ALL SELECT unit_id, geom FROM shared_union);
         CREATE TABLE coast_geoms (unit_id VARCHAR, geometry GEOMETRY);
     """)
-    # A union, as FieldMaps does: OSM land has small polygons on top of larger ones.
+    # A union, so any land polygons lying on top of others merge.
     _parallel(
         conn,
         [
@@ -257,21 +291,39 @@ def _coast_units(conn: DuckDBPyConnection) -> None:
 
 
 def _codes(conn: DuckDBPyConnection) -> None:
-    """Name each unit by its entity in the UN export."""
+    """Name each unit by its entity in the base's export."""
     rows = [(e["code"], e["name"]) for c in changes() if (e := c.get("entity"))]
     conn.execute("CREATE TABLE new_entities (code VARCHAR, name VARCHAR)")
-    conn.executemany("INSERT INTO new_entities VALUES (?, ?)", rows)
+    if rows:
+        conn.executemany("INSERT INTO new_entities VALUES (?, ?)", rows)
     conn.execute(f"""--sql
         INSERT INTO new_entities
         SELECT DISTINCT o.unit_id, o.name FROM override_rows o
-        JOIN all_units u USING (unit_id) WHERE u.un_objectid IS NULL;
+        JOIN all_units u USING (unit_id) WHERE u.{KEY} IS NULL;
         INSERT INTO new_entities
         SELECT u.unit_id, f.name
         FROM all_units u JOIN ({names()}) f ON f.code = u.unit_id
-        WHERE u.un_objectid IS NULL
+        WHERE u.{KEY} IS NULL
           AND u.unit_id NOT IN (SELECT code FROM new_entities);
+    """)
+    if BASE == "wb":
+        conn.execute("""--sql
+            CREATE TABLE codes AS
+            SELECT *, CASE WHEN count(*) OVER (PARTITION BY code) > 1
+                           THEN coalesce(wb_id, unit_id) ELSE code END AS rid
+            FROM (
+                SELECT u.unit_id, u.wb_id,
+                       coalesce(u.entity, u.iso3, u.wb_id) AS code,
+                       coalesce(u.NAM_0, e.name, u.entity) AS name
+                FROM all_units u
+                LEFT JOIN (SELECT DISTINCT code, name FROM new_entities) e
+                  ON e.code = u.entity);
+        """)
+        return
+    conn.execute(f"""--sql
         CREATE TABLE codes AS
         SELECT u.unit_id, coalesce(u.entity, n.iso3cd) AS code,
+               coalesce(u.entity, n.iso3cd) AS rid,
                coalesce(f.name, e.name, n.romnam, n.iso3cd) AS name
         FROM all_units u
         LEFT JOIN '{data("01", "un_polygons")}' n ON n.objectid = u.un_owner
@@ -312,7 +364,7 @@ def _patches(conn: DuckDBPyConnection) -> None:
         FROM bits b LEFT JOIN land_in_bit l USING (bit);
         """,
     )
-    # Chunks of one OSM polygon or UN part are rejoined, so a patch is never split.
+    # Chunks of one land polygon or UN part are rejoined, so a patch is never split.
     rejoin = """SELECT unit_id, {key}, unnest(ST_Dump(geom)).geom AS geom FROM (
             SELECT unit_id, {key}, geom FROM pieces WHERE n = 1
             UNION ALL SELECT unit_id, {key}, ST_Union_Agg(geom) FROM pieces
@@ -353,10 +405,14 @@ def _patches(conn: DuckDBPyConnection) -> None:
         FROM whole w JOIN land l USING (fid) LEFT JOIN fm_owner f USING (fid)
         WHERE w.n = 0 AND w.unit_id IS NOT NULL AND w.unit_id <> 'drop';
         CREATE TABLE moved AS
-        SELECT t.unit_id AS un_unit, p.unit_id AS to_unit,
-               {KM2.format("ST_Intersection(p.geom, t.geom)")} AS km2
-        FROM touch t JOIN placed p ON p.chunk = t.chunk AND p.unit_id <> t.unit_id
-        WHERE ST_Intersects(p.geom, t.geom);
+        SELECT *, {KM2.format("geom")} AS km2 FROM (
+            SELECT t.unit_id AS un_unit, p.unit_id AS to_unit, t.chunk,
+                   ST_Intersection(p.geom, t.geom) AS geom
+            FROM touch t JOIN placed p
+              ON p.chunk = t.chunk AND p.unit_id <> t.unit_id
+            WHERE ST_Intersects(p.geom, t.geom))
+        -- Collinear slivers along long diagonal edges have area only once projected.
+        WHERE ST_Area(geom) >= {SLIVER_DEG2};
         CREATE TABLE foreign_pieces AS
         SELECT p.unit_id, p.fid, {KM2.format("p.geom")} AS km2, p.geom
         FROM placed p WHERE p.n >= 2 AND (p.fid, p.unit_id) NOT IN (
@@ -384,23 +440,23 @@ def _records(conn: DuckDBPyConnection) -> list[dict]:
     """Return one record per entity and kind of change, as in ``changes.json``."""
     conn.execute(f"""--sql
         CREATE TABLE new_tagged AS
-        SELECT i.*, c.code, c.name,
+        SELECT i.*, c.code, c.rid, c.name,
                CASE WHEN i.override_change IS NOT NULL THEN i.override_change
                     WHEN i.unit_id NOT IN (SELECT unit_id FROM '{data("05", "units")}')
                     THEN 'N-' || c.code
-                    ELSE 'K-' || c.code END AS change_id
+                    ELSE 'K-' || c.rid END AS change_id
         FROM new_islands i JOIN codes c USING (unit_id);
         CREATE TABLE gained_tagged AS
-        SELECT g.*, c.code, 'K-' || c.code AS change_id,
+        SELECT g.*, c.code, c.rid, 'K-' || c.rid AS change_id,
                g.fm_code IS NOT NULL AND upper(g.fm_code) <> upper(c.code)
                AND (upper(c.code), upper(g.fm_code))
                    NOT IN (SELECT un, fm FROM decisions) AS fm_differs
         FROM gained_fm g JOIN codes c USING (unit_id);
         CREATE TABLE lost_tagged AS
-        SELECT l.*, 'K-' || c.code AS change_id
+        SELECT l.*, 'K-' || c.rid AS change_id
         FROM lost l JOIN codes c USING (unit_id);
         CREATE TABLE dropped_tagged AS
-        SELECT d.*, c.code, c.name, 'K-' || c.code AS change_id
+        SELECT d.*, c.code, c.rid, c.name, 'K-' || c.rid AS change_id
         FROM dropped d JOIN codes c USING (unit_id);
     """)
     box = """[min(ST_XMin(geom)), min(ST_YMin(geom)),
@@ -422,13 +478,13 @@ def _records(conn: DuckDBPyConnection) -> list[dict]:
         WITH un_area AS (SELECT unit_id, sum(km2) AS km2 FROM bits GROUP BY 1),
         kept AS (SELECT unit_id, sum(km2) AS km2 FROM touch GROUP BY 1),
         parts AS (
-            SELECT code, 'gain' AS kind, km2, fm_differs, geom FROM gained_tagged
-            UNION ALL SELECT c.code, 'loss', l.km2, false, l.geom
+            SELECT rid, 'gain' AS kind, km2, fm_differs, geom FROM gained_tagged
+            UNION ALL SELECT c.rid, 'loss', l.km2, false, l.geom
                 FROM lost l JOIN codes c USING (unit_id)
-            UNION ALL SELECT code, 'drop', km2, false, geom FROM dropped_tagged
-            UNION ALL SELECT code, 'add', km2, false, geom FROM new_tagged
-                WHERE change_id = 'K-' || code),
-        agg AS (SELECT code,
+            UNION ALL SELECT rid, 'drop', km2, false, geom FROM dropped_tagged
+            UNION ALL SELECT rid, 'add', km2, false, geom FROM new_tagged
+                WHERE change_id = 'K-' || rid),
+        agg AS (SELECT rid,
                        coalesce(sum(km2) FILTER (kind = 'gain'), 0) AS gain,
                        coalesce(sum(km2) FILTER (kind = 'loss'), 0) AS loss,
                        coalesce(sum(km2) FILTER (kind = 'drop'), 0) AS drop,
@@ -436,14 +492,14 @@ def _records(conn: DuckDBPyConnection) -> list[dict]:
                        count(*) FILTER (kind = 'add') AS islands,
                        sum(km2) FILTER (fm_differs) AS fm_km2,
                        {box} AS box, {largest} AS big, count(*) AS n
-                FROM parts GROUP BY code)
-        SELECT c.code, any_value(c.name), sum(u.km2), sum(coalesce(k.km2, 0)),
+                FROM parts GROUP BY rid)
+        SELECT c.rid, any_value(c.name), sum(u.km2), sum(coalesce(k.km2, 0)),
                any_value(a.gain), any_value(a.loss), any_value(a.drop),
                any_value(a.add), any_value(a.islands), any_value(a.fm_km2),
                any_value(a.box), any_value(a.big), any_value(a.n)
         FROM codes c JOIN un_area u USING (unit_id) LEFT JOIN kept k USING (unit_id)
-        LEFT JOIN agg a ON a.code = c.code
-        GROUP BY c.code ORDER BY c.code
+        LEFT JOIN agg a ON a.rid = c.rid
+        GROUP BY c.rid ORDER BY c.rid
     """).fetchall()
     for row in coast:
         code, name, un_km2, kept, gain, loss, drop, add, isles, fm_km2, *rest = row
@@ -474,7 +530,7 @@ def _records(conn: DuckDBPyConnection) -> list[dict]:
     islands = conn.execute(f"""--sql
         SELECT change_id, code, any_value(name), sum(km2), count(*),
                count(*) FILTER (straddle), {box}, {largest}
-        FROM new_tagged WHERE change_id <> 'K-' || code
+        FROM new_tagged WHERE change_id <> 'K-' || rid
         GROUP BY change_id, code ORDER BY 4 DESC
     """).fetchall()
     parties = _parties(conn)
@@ -502,6 +558,7 @@ def _records(conn: DuckDBPyConnection) -> list[dict]:
 def _layers(conn: DuckDBPyConnection) -> None:
     """Write the patch layers the page draws over the units."""
     for name, query in {
+        "moved": "SELECT un_unit, to_unit, chunk, km2, geom AS geometry FROM moved",
         "gained": "SELECT change_id, km2, fm_code, fm_differs, geom AS geometry "
         "FROM gained_tagged",
         "lost": "SELECT change_id, km2, geom AS geometry FROM lost_tagged",
@@ -524,20 +581,27 @@ def _checks(conn: DuckDBPyConnection, un: Path, adm0: Path) -> dict:
     dropped = one("""--sql
         SELECT coalesce(sum(ST_Area(l.geom)), 0) FROM land l JOIN whole w USING (fid)
         WHERE w.unit_id = 'drop'""")
-    added = one("SELECT count(*) FROM all_units WHERE un_objectid IS NULL")
+    added = one(f"SELECT count(*) FROM all_units WHERE {KEY} IS NULL")
     checks = {
         "land_unassigned": (
             n := one("SELECT count(*) FROM whole WHERE unit_id IS NULL"),
             n == 0,
         ),
-        # What the union removes: OSM polygons lying on top of other OSM land.
-        "osm_overlap_deg2": (
+        # What the union removes: land polygons lying on top of other land.
+        "land_overlap_deg2": (
             d := land - dropped - coast,
             -TOLERANCE_DEG2 <= d <= land * OVERLAP_SHARE,
         ),
         "un_land_moved_km2": (
             d := one("SELECT coalesce(sum(km2), 0) FROM moved"),
             d <= TOLERANCE_KM2,
+        ),
+        "overrides_without_land": (
+            o := one("""--sql
+                SELECT count(*) FROM override_rows o WHERE NOT EXISTS (
+                    SELECT 1 FROM land l
+                    WHERE ST_Intersects(l.geom, ST_Point(o.lon, o.lat)))"""),
+            o == 0,
         ),
         "foreign_pieces_km2": (
             one("SELECT coalesce(sum(km2), 0) FROM foreign_pieces"),
@@ -548,7 +612,12 @@ def _checks(conn: DuckDBPyConnection, un: Path, adm0: Path) -> dict:
             n == 0,
         ),
     }
-    if not BBOX:
+    if not BBOX and BASE == "wb":
+        checks["adm0_rows"] = (
+            n := one(f"SELECT count(*) FROM '{adm0}'"),
+            n == one(f"SELECT count(*) FROM '{data('05', 'units')}'") + added,
+        )
+    elif not BBOX:
         checks |= {
             "un_rows": (
                 n := one(f"SELECT count(*) FROM '{un}'"),
@@ -560,6 +629,47 @@ def _checks(conn: DuckDBPyConnection, un: Path, adm0: Path) -> dict:
             ),
         }
     return checks
+
+
+def _base_inputs() -> list[Path]:
+    """Return the base's source files stage 08 reads."""
+    if BASE == "wb":
+        return []
+    return [
+        Path(data("01", "un_polygons")),
+        Path(data("01", "gaul_polygons")),
+        Path(data("06", "adm0")),
+    ]
+
+
+def _export(conn: DuckDBPyConnection, un: Path, adm0: Path) -> None:
+    """Dissolve ``coast_units`` to the base's outputs, adding the new entities."""
+    added = conn.execute(f"""--sql
+        SELECT DISTINCT e.code, e.name FROM new_entities e
+        JOIN all_units u ON u.unit_id = e.code WHERE u.{KEY} IS NULL
+    """).fetchall()
+    units = str(_out("coast_units.parquet"))
+    if BASE == "un":
+        extra = tuple((code, name, *DISPUTED) for code, name in added)
+        export.exports(conn, units, str(un), str(adm0), extra)
+        return
+    conn.execute("CREATE TABLE added (code VARCHAR, name VARCHAR)")
+    if added:
+        conn.executemany("INSERT INTO added VALUES (?, ?)", added)
+    write_parquet(
+        conn,
+        f"""--sql
+        SELECT any_value(u.ADM0CD_c) AS ADM0CD_c, any_value(u.WB_A3) AS WB_A3,
+               any_value(u.ISO_A3) AS ISO_A3,
+               coalesce(any_value(u.NAM_0), any_value(a.name)) AS NAM_0,
+               any_value(u.WB_STATUS) AS WB_STATUS,
+               any_value(u.SOV_ISO_A3) AS SOV_ISO_A3,
+               any_value(a.code) AS added_code,
+               ST_Multi(ST_CollectionExtract(ST_Union_Agg(u.geometry), 3)) AS geometry
+        FROM '{units}' u LEFT JOIN added a ON a.code = u.entity AND u.wb_id IS NULL
+        GROUP BY coalesce(u.wb_id, u.entity)""",
+        adm0,
+    )
 
 
 def _cells_current() -> bool:
@@ -574,7 +684,7 @@ def _cells_current() -> bool:
 
 
 def main() -> None:
-    """Write the units on OSM land, the ADM0 output, the patches and the changes."""
+    """Write the units on land, the ADM0 output, the patches and the changes."""
     if not _cells_current():
         logger.warning("stage 08: skipped, run --stage 07 for the current units")
         return
@@ -582,11 +692,9 @@ def main() -> None:
         Path(__file__),
         Path(data("05", "units")),
         Path(data("07", "units_voronoi")),
-        Path(data("01", "osm_land")),
+        Path(data("01", "land")),
         Path(data("01", "fieldmaps_voronoi")),
-        Path(data("01", "un_polygons")),
-        Path(data("01", "gaul_polygons")),
-        Path(data("06", "adm0")),
+        *_base_inputs(),
         curated_dir / "changes.json",
         DECISIONS,
         OVERRIDES,
@@ -608,17 +716,7 @@ def main() -> None:
     _layers(conn)
     un, adm0 = _out("un.parquet"), _out("adm0.parquet")
     if not BBOX:
-        added = conn.execute("""--sql
-            SELECT DISTINCT e.code, e.name FROM new_entities e
-            JOIN all_units u ON u.unit_id = e.code WHERE u.un_objectid IS NULL
-        """).fetchall()
-        export.exports(
-            conn,
-            str(_out("coast_units.parquet")),
-            str(un),
-            str(adm0),
-            tuple((code, name, *DISPUTED) for code, name in added),
-        )
+        _export(conn, un, adm0)
     checks = _checks(conn, un, adm0)
     _out("checks.json").write_text(
         json.dumps(

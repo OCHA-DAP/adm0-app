@@ -1,0 +1,13 @@
+wb,fieldmaps,action,reason
+CHN,TWN,remove,World Bank shows Taiwan as part of China
+XKX,SRB,remove,World Bank lists Kosovo as a member state
+GBR,XUK,remove,World Bank shows Akrotiri and Dhekelia under GBR
+IND,PAK,remove,FieldMaps has no land in the Rann of Kutch so its Voronoi cells cross its boundary line
+PAK,IND,remove,FieldMaps has no land in the Rann of Kutch so its Voronoi cells cross its boundary line
+EGY,XHT,remove,World Bank shows the Hala'ib Triangle under Egypt
+GRL,XHI,remove,World Bank splits Hans Island between Canada and Greenland as agreed in 2022
+CAN,XHI,remove,World Bank splits Hans Island between Canada and Greenland as agreed in 2022
+MUS,IOT,remove,World Bank shows the Chagos atolls other than Diego Garcia under Mauritius
+ISR,PSE,remove,World Bank shows the Mount Scopus enclave under Israel
+BIH,SRB,remove,World Bank shows Međurečje under Bosnia and Herzegovina
+GHA,CIV,remove,World Bank matches Overture for this part

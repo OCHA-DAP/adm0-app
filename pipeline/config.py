@@ -47,7 +47,6 @@ SOURCE_COLUMNS = {
         "id": "gaul_id",
         "code": "ISO3_CODE",
         "name": "GAUL0_NAME",
-        "region": "CONTINENT",
     },
     "ungeodata": {
         "id": "iso3cd || coalesce('-' || romnam, '')",
@@ -60,11 +59,11 @@ SOURCE_COLUMNS = {
     },
     "fieldmaps": {
         "id": "adm0_id",
-        "code": "iso_3",
+        "code": "iso3",
         "entity": "adm0_name",
         "name": "adm0_name1",
         "mapname": "adm0_name",
-        "sovereign": "iso_3_grp",
+        "sovereign": "iso3_grp",
         "status": "status_nm",
         "region": "region1_nm",
     },

@@ -5,7 +5,7 @@
   { "id": "ungeodata_polygons", "source": "ungeodata", "label": "UN Geodata", "kind": "polygon", "code": "iso3cd", "name": "maplab", "entity": "romnam" },
   { "id": "ungeodata_lines", "source": "ungeodata", "label": "UN Geodata", "kind": "line" },
   { "id": "ungeodata_voronoi", "source": "ungeodata", "label": "UN Geodata", "kind": "voronoi" },
-  { "id": "fieldmaps_polygons", "source": "fieldmaps", "label": "FieldMaps", "kind": "polygon", "code": "iso_3", "name": "adm0_name", "entity": "adm0_name" },
+  { "id": "fieldmaps_polygons", "source": "fieldmaps", "label": "FieldMaps", "kind": "polygon", "code": "iso3", "name": "adm0_name", "entity": "adm0_name" },
   { "id": "fieldmaps_lines", "source": "fieldmaps", "label": "FieldMaps", "kind": "line" },
   { "id": "fieldmaps_voronoi", "source": "fieldmaps", "label": "FieldMaps", "kind": "voronoi" },
   { "id": "wp_polygons", "source": "wp", "label": "US State Dept", "kind": "polygon", "code": "GENC_3", "name": "Map_Label", "entity": "WP_Name" },

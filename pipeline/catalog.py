@@ -24,8 +24,8 @@ logger = getLogger(__name__)
 CATALOG = root / "catalog"
 DIFFERENCES = ("differences", "differences_dots")
 TABLES = ("attributes", "items")
-BUILD_SITE = (root / "outputs/build/10_tiles", root / "outputs/build/11_page")
-BUILD_EXPORTS = {"build_adm0.parquet": root / "outputs/build/09_names/adm0.parquet"}
+# Each build's output folder, mirrored into the catalog folder of the same name.
+BUILDS = ("build", "build_wb")
 HOST = {
     "name": "OCHA Centre for Humanitarian Data",
     "roles": ["host"],
@@ -99,17 +99,22 @@ def _stage(only: list[str] | None) -> list[Path]:
 
 
 def _stage_build() -> None:
-    """Mirror the build page's files into build/, synced as plain files."""
-    target = CATALOG / "build"
-    target.mkdir(exist_ok=True)
-    files = {
-        f.name: f for d in BUILD_SITE for f in d.iterdir() if f.name != "README.md"
-    } | BUILD_EXPORTS
-    for stale in target.iterdir():
-        if stale.name not in files:
-            stale.unlink()
-    for name, src in files.items():
-        _link(src, target / name)
+    """Mirror each built page's files into its folder, synced as plain files."""
+    for build in BUILDS:
+        out = root / "outputs" / build
+        site = [out / "10_tiles", out / "11_page"]
+        if not all(d.exists() for d in site):
+            continue
+        target = CATALOG / build
+        target.mkdir(exist_ok=True)
+        files = {
+            f.name: f for d in site for f in d.iterdir() if f.name != "README.md"
+        } | {"build_adm0.parquet": out / "09_names/adm0.parquet"}
+        for stale in target.iterdir():
+            if stale.name not in files:
+                stale.unlink()
+        for name, src in files.items():
+            _link(src, target / name)
 
 
 def _write_providers(collection: Path) -> None:

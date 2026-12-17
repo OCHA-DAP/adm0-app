@@ -45,10 +45,10 @@ def _tables(conn: DuckDBPyConnection) -> None:
               '|', p.un_objectid, p.gaul_id, p.area_id, p.piece)), 1, 12)
         WHERE p.piece IS NOT NULL;
         CREATE TABLE fm AS
-        SELECT DISTINCT adm0_id AS piece, iso_3, adm0_name, adm0_name1, status_nm
+        SELECT DISTINCT adm0_id AS piece, iso3, adm0_name, adm0_name1, status_nm
         FROM '{fieldmaps}';
         CREATE TABLE fm_code AS
-        SELECT iso_3, any_value(adm0_name) AS adm0_name,
+        SELECT iso3, any_value(adm0_name) AS adm0_name,
                any_value(adm0_name1) AS adm0_name1, any_value(status_nm) AS status_nm
         FROM fm GROUP BY 1 HAVING count(*) = 1;
         CREATE TABLE named AS
@@ -65,7 +65,7 @@ def _tables(conn: DuckDBPyConnection) -> None:
         FROM '{data("08", "adm0")}' a
         LEFT JOIN pieces p USING (adm0_id)
         LEFT JOIN fm f ON f.piece = p.piece
-        LEFT JOIN fm_code c ON c.iso_3 = a.iso3
+        LEFT JOIN fm_code c ON c.iso3 = a.iso3
         LEFT JOIN '{REF}' r ON r.iso3 = a.iso3
         LEFT JOIN '{data("01", "un_polygons")}' u ON u.objectid::VARCHAR = a.un_objectid
         LEFT JOIN '{data("01", "gaul_polygons")}' g USING (gaul_id)

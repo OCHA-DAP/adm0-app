@@ -10,7 +10,8 @@ from fnmatch import filter as fnfilter
 from functools import partial
 from logging import getLogger
 from os import getenv
-from shutil import rmtree
+from pathlib import Path
+from shutil import copy2, rmtree
 from typing import TYPE_CHECKING
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
@@ -28,13 +29,9 @@ from .config import download_dir, root
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
 logger = getLogger(__name__)
 
-GAUL_URL = (
-    "https://storage.googleapis.com/fao-maps-catalog-data/boundaries/GAUL_2025_L1.zip"
-)
 LAND_OSM_URL = (
     "https://osmdata.openstreetmap.de/download/land-polygons-complete-4326.zip"
 )
@@ -220,6 +217,29 @@ def _overture(out: Path) -> str:
     return max(dates)
 
 
+def _local_files(variable: str) -> list[Path]:
+    """Return the file set named by ``variable`` in ``.env``, or raise."""
+    load_dotenv(root / ".env")
+    value = getenv(variable)
+    if not value:
+        msg = f"{variable} missing; add its path to .env"
+        raise ValueError(msg)
+    path = Path(value).expanduser()
+    if not (files := sorted(path.parent.glob(f"{path.stem}.*"))):
+        msg = f"{variable}: no files at {path}"
+        raise ValueError(msg)
+    return files
+
+
+def _local(variable: str, out: Path, stem: str | None = None) -> str:
+    """Copy the file set named by ``variable`` in ``.env`` and return its date."""
+    files = _local_files(variable)
+    for f in files:
+        copy2(f, out / (f"{stem}{f.suffix}" if stem else f.name))
+    modified = max(f.stat().st_mtime for f in files)
+    return datetime.fromtimestamp(modified, UTC).date().isoformat()
+
+
 def _wb(out: Path) -> str:
     return _stream(WB_URL, out / "adm0_all_layers.parquet")
 
@@ -300,7 +320,8 @@ def main() -> None:
     parser.add_argument("--only", nargs="+")
     args, _ = parser.parse_known_args()
     jobs = {
-        "gaul": partial(_zip, GAUL_URL),
+        "gaul": partial(_local, "GAUL_L0_PATH"),
+        "s2coast": partial(_local, "S2COAST_LAND_PATH", stem="land"),
         "lsib": _lsib,
         "osm": _osm,
         "wp": _wp,
@@ -317,6 +338,10 @@ def main() -> None:
             msg = f"unknown sources: {sorted(unknown)}"
             raise ValueError(msg)
         jobs = {s: fn for s, fn in jobs.items() if s in args.only}
+    # A missing local path fails here, before _fetch clears the download.
+    for job in jobs.values():
+        if isinstance(job, partial) and job.func is _local:
+            _local_files(job.args[0])
     if "ungeodata" in jobs:
         # A missing or expired token fails here, before _fetch clears the download.
         with _client() as client:

@@ -5,25 +5,36 @@ from pathlib import Path
 
 from pipeline import tiles
 
-from .common import connect, data, finish, stage_dir, unchanged
+from .common import BASE, connect, data, finish, stage_dir, unchanged
 
 logger = getLogger(__name__)
 
-LAYERS = {
-    "build_units": ("05", "units"),
-    "build_line_patches": ("05", "line_patches"),
-    "build_cell_islands": ("05", "cell_islands"),
-    "build_un": ("06", "un"),
-    "build_path_errors": ("06", "path_errors"),
-    "build_path_split": ("06", "path_split"),
-    "build_land_areas": ("05", "land_areas"),
-    "build_coast_un": ("08", "un"),
+COAST = {
     "build_new_islands": ("08", "new_islands"),
     "build_dropped": ("08", "dropped"),
     "build_gained": ("08", "gained"),
     "build_lost": ("08", "lost"),
     "build_adm0": ("09", "adm0"),
 }
+LAYERS = {
+    "un": {
+        "build_units": ("05", "units"),
+        "build_line_patches": ("05", "line_patches"),
+        "build_cell_islands": ("05", "cell_islands"),
+        "build_un": ("06", "un"),
+        "build_path_errors": ("06", "path_errors"),
+        "build_path_split": ("06", "path_split"),
+        "build_land_areas": ("05", "land_areas"),
+        "build_coast_un": ("08", "un"),
+        **COAST,
+    },
+    "wb": {
+        "build_un": ("05", "units"),
+        "build_cell_islands": ("06", "cell_islands"),
+        "build_coast_un": ("08", "adm0"),
+        **COAST,
+    },
+}[BASE]
 
 
 def main() -> None:

@@ -29,8 +29,8 @@ CODE_COLUMNS = {
 }
 # ISO 3166-1 user-assigned codes are upper case; GAUL and FieldMaps code the Kurils XKI.
 CODE_RENAMES = {"xRI": "XKI"}
-# Copied byte for byte: rewriting 79M vertices of OSM land would take minutes.
-COPIES = {"osm_land": "osm_land"}
+# Copied byte for byte: rewriting 70M vertices of land would take minutes.
+COPIES = {"land": "s2coast_land"}
 
 
 def _coded(name: str, path: Path) -> str:

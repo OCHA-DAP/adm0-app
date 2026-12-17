@@ -1,0 +1,1 @@
+{"title": "Building ADM0 on UN Geodata 2025", "intro": "The build starts from the lines and coastlines of UN Geodata 2025 (260 entities). The steps below split out disputed and dependent areas and island groups.", "from": "UN Geodata", "to": "GAUL", "fixed": "Corrected"}
